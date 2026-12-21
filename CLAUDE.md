@@ -2,14 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-# Current Dev Status
-
-This project is under a full refactor. When I first write this project, I'm a naive beginning programmer, and the architecture of this project is not idea, so do not respect code conventions, naming conventions and code styles of the old project. 
-
-The old project has been moved to old/ folder, and the repo has been replaced to a new fabric mod template.
-
-The Core logic of this mod is a state machine in old/src/main/java/yan/lx/bedrockminer/utils/TargetBlock.java:TargetBlock class. This state machine needs to be refactored to a Kotlin coroutine for better readability and better logic.
-
 # Refactor Goal
 
 - use Fabirc API project when appropriate, do not create wheel
@@ -39,7 +31,7 @@ The Core logic of this mod is a state machine in old/src/main/java/yan/lx/bedroc
     - when server has Carpet Extra: can place piston facing any direction without tick delay
     - on vanilla server: by default only support placing piston facing UP/DOWN (pitch takes effect immediately via `xRot`; horizontal facing requires `yHeadRot` which lags by one tick — see `doc/related minecraft quirk.md`)
 - [Mod Menu](https://github.com/TerraformersMC/ModMenu) integration
-- English and Simplified Chinese i18n support
+- English only; user-facing strings are written inline (no lang files)
 
 Special blocks:
 
@@ -57,69 +49,21 @@ See `doc/related minecraft quirk.md` for detailed write-ups. Key quirk affecting
 
 ## Build & Development
 
+Single-version project targeting **Minecraft 26.3** with plain Fabric Loom (unobfuscated, no mappings). Requires JDK 25+ and Gradle 9.9+ (wrapper included).
+
 ```console
-$ ./gradlew build
-$ ./gradlew :1.21.1:build
-$ ./gradlew :1.21.11:build
-$ ./gradlew :26.2:build
-etc...
+$ ./gradlew build        # JAR in build/libs/
+$ ./gradlew runClient
+$ ./gradlew runServer
 ```
 
-The project uses **Stonecutter** plus **Fabric Loom**. Stonecutter creates one Gradle subproject per Minecraft version under `versions/`; Loom handles Minecraft dependency resolution, mappings, and mixin processing.
+All dependency versions live in `gradle.properties`. MaLiLib artifacts are named `malilib-fabric-<mc version>` on https://masa.dy.fi/maven/sakura-ryoko.
 
-**Active source target**: `26.2`. Keep `stonecutter.gradle.kts` on `stonecutter active "26.2"` unless the user explicitly asks to switch it. Java runtime for local builds should be `/home/lxyan/.local/jdk/26`; generated mod Java compatibility still varies by Minecraft version in `build.gradle.kts`.
-
-## Adding Minecraft Version Support With Stonecutter
-
-Follow this procedure when adding another Minecraft version:
-
-1. Add the version to `settings.gradle.kts` in the `stonecutter { create(rootProject) { versions(...) } }` list. Keep `vcsVersion` and `stonecutter active` deliberate; this repo currently treats `26.2` as the clean active source base.
-2. Add a matching table in `stonecutter.properties.toml`. Include:
-   - `mod.mc_compat`
-   - `mod.mc_releases`
-   - `deps.fabric_api`
-   - `deps.malilib_mc`
-   - `deps.malilib`
-   - `deps.mod_menu`
-3. Verify dependency coordinates before coding. MaLiLib uses versioned artifact names such as `malilib-fabric-1.21` and `malilib-fabric-1.21.11`, Check metadata with curl when needed, for example:
-   ```console
-   $ curl -fsSL http://masa.dy.fi/maven/sakura-ryoko/fi/dy/masa/malilib/malilib-fabric-1.21/maven-metadata.xml
-   ```
-4. Build the new target alone first:
-   ```console
-   $ ./gradlew :<mc-version>:build
-   ```
-5. Fix API differences with Stonecutter inline conditions in source:
-   ```kotlin
-   //? if >=1.21.11 {
-   newApi()
-   //?} else
-   //oldApi()
-   ```
-6. If the same inline condition appears more than once, abstract it into a compat class instead of duplicating branches. Existing examples:
-   - `compat/IdentifierCompat.kt` for `Identifier` vs `ResourceLocation`
-   - `compat/CommandCompat.kt` for command permission and ID argument APIs
-   - `client/compat/MinecraftClientCompat.kt` for client interaction, packets, inventory slot, and chat API drift
-   - `compat/NetworkCompat.kt` for Fabric networking payload registry API drift
-7. Do not use Stonecutter `replacements` for Java/Kotlin source API rewrites such as class names, method names, fields, imports, or package names. Source-level differences should be visible as inline conditions or compat classes. The only current `replacements` use is for access widener mapping text: `classTweaker v2 named` -> `classTweaker v2 official` for `26.1+`.
-8. Keep version-specific access widener and mixin/resource behavior generated through Stonecutter and Gradle resource expansion. If a mixin JSON has placeholders such as `${mixin_java}`, ensure the relevant `processResources` task expands that file.
-9. After the new target builds, run the full build:
-   ```bash
-   JAVA_HOME=/home/lxyan/.local/jdk/26 PATH=/home/lxyan/.local/jdk/26/bin:$PATH ./gradlew build
-   ```
-10. Confirm `stonecutter.gradle.kts` still points at the intended active source version before committing.
-
-Important notes:
-
-- Prefer keeping active source code in the newest `26.2` API shape and use inline conditions for older versions.
-- Avoid changing active-source names just to satisfy an older version; older names belong in the `else` branch or a compat class.
-- For Minecraft resource IDs, use `IdentifierCompat` rather than directly importing `Identifier` or `ResourceLocation` in feature code.
-- For MaLiLib API drift, inspect `litematica`'s source can be helpful.
-- CI uses GitHub Actions with `actions/setup-java` and Oracle JDK 26. Artifact paths are `versions/*/build/libs/*.jar`.
+MaLiLib is client-only (`"environment": "client"`), so it is listed under `recommends` in `fabric.mod.json` (a hard `depends` would stop dedicated servers from starting); `BedrockMinerClient` checks for it at startup instead.
 
 ## Architecture
 
-This is a **Minecraft Fabric mod** that automates breaking bedrock blocks via piston/redstone-torch mechanics. It's currently being rewritten from the old Java codebase (`old/`, gitignored) into a new Kotlin+Java scaffold.
+This is a **Minecraft Fabric mod** that automates breaking bedrock blocks via piston/redstone-torch mechanics. 
 
 ### Source sets
 
@@ -134,26 +78,20 @@ Both source sets contain Kotlin and Java code — Kotlin is the primary language
 
 ### Entrypoints (`fabric.mod.json`)
 
-- **`com.github.lxyan2333.bedrockminer.BedrockMiner`** (Kotlin `object`, implements `ModInitializer`) — main mod init
-- **`com.github.lxyan2333.bedrockminer.client.BedrockMinerClient`** (Kotlin `object`, implements `ClientModInitializer`) — client-side init
+- `BedrockMiner` (`ModInitializer`): registers the config-sync payload on both sides
+- `BedrockMinerServer` (`DedicatedServerModInitializer`): server config + `/bedrock-miner` commands
+- `client.BedrockMinerClient` (`ClientModInitializer`): client events, MaLiLib config, renderer
 
 ### Mixins
 
-Mixins are the mechanism for injecting into Minecraft's code at runtime. Two configs:
+Only `src/client/resources/bedrock-miner.client.mixins.json` (`ServerboundMovePlayerPacketMixin`, forces the rotation in movement packets for Vanilla All Directions mode). Mixins are written in Java.
 
-- `src/main/resources/bedrock-miner.mixins.json` — common mixins (package: `com.github.lxyan2333.bedrockminer.mixin`)
-- `src/client/resources/bedrock-miner.client.mixins.json` — client-only mixins (package: `com.github.lxyan2333.bedrockminer.client.mixin`)
+### Breaking flow
 
-Mixin classes are written in **Java** (required by the Mixin annotation processor) even though business logic is in Kotlin. Mixins must be registered in their JSON config files to take effect.
-
-### Old codebase reference (`old/`)
-
-The `old/` directory contains the previous working implementation in Java under the `yan.lx.bedrockminer` package. It's gitignored but kept for reference during the rewrite. Key design from old code:
-
-- **`BreakingFlowController`** — orchestrates the bedrock-breaking state machine;
-- **`TargetBlock`** — per-block state machine managing the piston placement/power/retract cycle
-- **`MinecraftClientMixin`** — hooks into `doItemUse` (toggle on/off) and `handleBlockBreaking` (add target blocks)
-- **Block-breaking flow**: place piston above bedrock → power with redstone torch → break torch → break piston → place facing-down piston → power again → piston head retracts, breaking the bedrock below
+- `BreakingFlowController`: attack callback, block allow/deny checks, coroutine scope
+- `BreakingFlow`: per-block coroutine (place piston + torch, wait for extension, one-tick swap, verify, clean up)
+- `Approach`: picks piston/torch/support positions; placement depends on `ApproachMode`
+- `ClientTickScheduler`: resumes coroutines on client ticks
 
 ### Dependencies
 
@@ -163,4 +101,4 @@ The `old/` directory contains the previous working implementation in Java under 
 
 ## CI
 
-GitHub Actions (`.github/workflows/build.yml`) builds on every push and PR using Oracle JDK 26 on ubuntu-24.04. Artifacts are uploaded from `versions/*/build/libs/*.jar`.
+GitHub Actions (`.github/workflows/build.yml`) builds on every push and PR with Temurin JDK 25. Artifacts are uploaded from `build/libs/*.jar`.

@@ -1,162 +1,102 @@
 package com.github.lxyan2333.bedrockminer.command
 
-import com.github.lxyan2333.bedrockminer.config.ServerConfigData
-import com.github.lxyan2333.bedrockminer.config.ServerConfigManager
-import com.github.lxyan2333.bedrockminer.compat.CommandCompat
-import com.github.lxyan2333.bedrockminer.compat.IdentifierCompat
+import com.github.lxyan2333.bedrockminer.ListMode
+import com.github.lxyan2333.bedrockminer.blockById
+import com.github.lxyan2333.bedrockminer.config.ServerConfig
+import com.github.lxyan2333.bedrockminer.network.ConfigSyncPayload
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.LiteralArgumentBuilder
+import com.mojang.brigadier.context.CommandContext
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback
+import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
 import net.minecraft.commands.SharedSuggestionProvider
+import net.minecraft.commands.arguments.IdentifierArgument
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.network.chat.Component
+import net.minecraft.resources.Identifier
+import net.minecraft.server.permissions.Permissions
 
+/**
+ * `/bedrock-miner blocklist|allowlist add|remove|clear|list`, `mode <BLOCKED|ALLOWED>`, `reload`, `show`.
+ */
 object ServerCommands {
     fun register() {
-        CommandCompat.register { dispatcher ->
+        CommandRegistrationCallback.EVENT.register { dispatcher, _, _ ->
             dispatcher.register(
                 Commands.literal("bedrock-miner")
-                    .requires { source -> CommandCompat.requiresAdmin(source) }.then(
-                        Commands.literal("blocklist").then(
-                            Commands.literal("add")
-                                .then(CommandCompat.idArgument("block").suggests { _, builder ->
-                                    SharedSuggestionProvider.suggestResource(
-                                        IdentifierCompat.blockIds(), builder
-                                    )
-                                }.executes { context ->
-                                    val block = CommandCompat.getId(context, "block")
-                                    if (!ServerConfigManager.addToBlockList(block)) {
-                                        context.source.sendFailure(
-                                            CommandCompat.literal("Invalid block name: $block")
-                                        )
-                                        return@executes 0
-                                    }
-                                    CommandCompat.sendSuccess(context.source, CommandCompat.literal("Added $block to block list"), true)
-                                    1
-                                })
-                        ).then(
-                            Commands.literal("remove")
-                                .then(CommandCompat.idArgument("block").suggests { _, builder ->
-                                    SharedSuggestionProvider.suggestResource(
-                                        ServerConfigData.serverBlockList.mapNotNull { IdentifierCompat.parse(it) },
-                                        builder
-                                    )
-                                }.executes { context ->
-                                    val block = CommandCompat.getId(context, "block")
-                                    if (!ServerConfigManager.removeFromBlockList(block)) {
-                                        context.source.sendFailure(
-                                            CommandCompat.literal("Block $block is not in block list")
-                                        )
-                                        return@executes 0
-                                    }
-                                    CommandCompat.sendSuccess(context.source, CommandCompat.literal("Removed $block from block list"), true)
-                                    1
-                                })
-                        ).then(
-                            Commands.literal("clear").executes { context ->
-                                ServerConfigManager.clearBlockList()
-                                CommandCompat.sendSuccess(context.source, CommandCompat.literal("Cleared block list"), true)
-                                1
-                            }).then(
-                            Commands.literal("list").executes { context ->
-                                val list = ServerConfigData.serverBlockList.ifEmpty { "(empty)" }
-                                CommandCompat.sendSuccess(context.source, CommandCompat.literal("Block list: $list"), false)
-                                1
-                            })
-                    ).then(
-                        Commands.literal("allowlist").then(
-                            Commands.literal("add")
-                                .then(CommandCompat.idArgument("block").suggests { _, builder ->
-                                    SharedSuggestionProvider.suggestResource(
-                                        IdentifierCompat.blockIds(), builder
-                                    )
-                                }.executes { context ->
-                                    val block = CommandCompat.getId(context, "block")
-                                    if (!ServerConfigManager.addToAllowList(block)) {
-                                        context.source.sendFailure(
-                                            CommandCompat.literal("Invalid block name: $block")
-                                        )
-                                        return@executes 0
-                                    }
-                                    CommandCompat.sendSuccess(context.source, CommandCompat.literal("Added $block to allow list"), true)
-                                    1
-                                })
-                        ).then(
-                            Commands.literal("remove")
-                                .then(CommandCompat.idArgument("block").suggests { _, builder ->
-                                    SharedSuggestionProvider.suggestResource(
-                                        ServerConfigData.serverAllowList.mapNotNull { IdentifierCompat.parse(it) },
-                                        builder
-                                    )
-                                }.executes { context ->
-                                    val block = CommandCompat.getId(context, "block")
-                                    if (!ServerConfigManager.removeFromAllowList(block)) {
-                                        context.source.sendFailure(
-                                            CommandCompat.literal("Block $block is not in allow list")
-                                        )
-                                        return@executes 0
-                                    }
-                                    CommandCompat.sendSuccess(context.source, CommandCompat.literal("Removed $block from allow list"), true)
-                                    1
-                                })
-                        ).then(
-                            Commands.literal("clear").executes { context ->
-                                ServerConfigManager.clearAllowList()
-                                CommandCompat.sendSuccess(context.source, CommandCompat.literal("Cleared allow list"), true)
-                                1
-                            }).then(
-                            Commands.literal("list").executes { context ->
-                                val list = ServerConfigData.serverAllowList.ifEmpty { "(empty)" }
-                                CommandCompat.sendSuccess(context.source, CommandCompat.literal("Allow list: $list"), false)
-                                1
-                            })
-                    ).then(
-                        Commands.literal("mode")
-                            .then(Commands.argument("mode", StringArgumentType.word()).suggests { _, builder ->
-                                SharedSuggestionProvider.suggest(
-                                    listOf("BLOCKED", "ALLOWED"), builder
-                                )
-                                builder.buildFuture()
-                            }.executes { context ->
-                                val mode = StringArgumentType.getString(context, "mode").uppercase()
-                                if (mode != "BLOCKED" && mode != "ALLOWED") {
-                                    context.source.sendFailure(
-                                        CommandCompat.literal("Invalid mode. Use BLOCKED or ALLOWED.")
-                                    )
-                                    return@executes 0
+                    .requires { it.permissions().hasPermission(Permissions.COMMANDS_ADMIN) }
+                    .then(listCommand("blocklist", "block list", ServerConfig.blockList))
+                    .then(listCommand("allowlist", "allow list", ServerConfig.allowList))
+                    .then(
+                        Commands.literal("mode").then(
+                            Commands.argument("mode", StringArgumentType.word())
+                                .suggests { _, builder ->
+                                    SharedSuggestionProvider.suggest(ListMode.entries.map { it.name }, builder)
                                 }
-                                ServerConfigManager.setBlockListMode(mode)
-                                CommandCompat.sendSuccess(context.source, CommandCompat.literal("Set block list mode to $mode"), true)
-                                1
-                            })
-                    ).then(
-                        Commands.literal("reload").executes { context ->
-                            ServerConfigManager.load()
-                            ServerConfigManager.broadcastConfig()
-                            CommandCompat.sendSuccess(context.source, CommandCompat.literal("Reloaded server config from disk"), true)
-                            1
-                        }).then(
-                        Commands.literal("show").executes { context ->
-                            CommandCompat.sendSuccess(
-                                context.source,
-                                CommandCompat.literal("§7Block list:§r ${ServerConfigData.serverBlockList.ifEmpty { "(empty)" }}"),
-                                false,
-                            )
-                            CommandCompat.sendSuccess(
-                                context.source,
-                                CommandCompat.literal("§7Allow list:§r ${ServerConfigData.serverAllowList.ifEmpty { "(empty)" }}"),
-                                false,
-                            )
-                            CommandCompat.sendSuccess(
-                                context.source,
-                                CommandCompat.literal("§7Block list mode:§r ${ServerConfigData.serverBlockListMode}"),
-                                false,
-                            )
-                            CommandCompat.sendSuccess(
-                                context.source,
-                                CommandCompat.literal("§7Protocol version:§r ${ServerConfigData.PROTOCOL_VERSION}"),
-                                false,
-                            )
-                            1
-                        })
+                                .executes { ctx ->
+                                    val mode = ListMode.parse(StringArgumentType.getString(ctx, "mode"))
+                                        ?: return@executes ctx.fail("Invalid mode. Use BLOCKED or ALLOWED.")
+                                    ServerConfig.setMode(mode)
+                                    ctx.ok("Set block list mode to $mode", broadcast = true)
+                                })
+                    )
+                    .then(Commands.literal("reload").executes { ctx ->
+                        ServerConfig.load()
+                        ServerConfig.broadcast()
+                        ctx.ok("Reloaded server config from disk", broadcast = true)
+                    })
+                    .then(Commands.literal("show").executes { ctx ->
+                        ctx.ok("§7Block list:§r ${format(ServerConfig.blockList)}")
+                        ctx.ok("§7Allow list:§r ${format(ServerConfig.allowList)}")
+                        ctx.ok("§7Block list mode:§r ${ServerConfig.blockListMode}")
+                        ctx.ok("§7Protocol version:§r ${ConfigSyncPayload.PROTOCOL_VERSION}")
+                    })
             )
         }
+    }
+
+    private fun listCommand(
+        literal: String,
+        label: String,
+        list: MutableSet<String>,
+    ): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal(literal)
+        .then(Commands.literal("add").then(
+            Commands.argument("block", IdentifierArgument.id())
+                .suggests { _, builder -> SharedSuggestionProvider.suggestResource(BuiltInRegistries.BLOCK.keySet(), builder) }
+                .executes { ctx ->
+                    val block = ctx.blockArg()
+                    if (blockById(block) == null) return@executes ctx.fail("Unknown block: $block")
+                    ServerConfig.update { list.add(block) }
+                    ctx.ok("Added $block to $label", broadcast = true)
+                }
+        ))
+        .then(Commands.literal("remove").then(
+            Commands.argument("block", IdentifierArgument.id())
+                .suggests { _, builder -> SharedSuggestionProvider.suggestResource(list.mapNotNull(Identifier::tryParse), builder) }
+                .executes { ctx ->
+                    val block = ctx.blockArg()
+                    if (!ServerConfig.update { list.remove(block) }) return@executes ctx.fail("$block is not in the $label")
+                    ctx.ok("Removed $block from $label", broadcast = true)
+                }
+        ))
+        .then(Commands.literal("clear").executes { ctx ->
+            ServerConfig.update { list.clear(); true }
+            ctx.ok("Cleared $label", broadcast = true)
+        })
+        .then(Commands.literal("list").executes { ctx -> ctx.ok("${label.replaceFirstChar(Char::uppercase)}: ${format(list)}") })
+
+    private fun format(list: Set<String>) = if (list.isEmpty()) "(empty)" else list.sorted().joinToString(", ")
+
+    private fun CommandContext<CommandSourceStack>.blockArg() = IdentifierArgument.getId(this, "block").toString()
+
+    private fun CommandContext<CommandSourceStack>.ok(message: String, broadcast: Boolean = false): Int {
+        source.sendSuccess({ Component.literal(message) }, broadcast)
+        return 1
+    }
+
+    private fun CommandContext<CommandSourceStack>.fail(message: String): Int {
+        source.sendFailure(Component.literal(message))
+        return 0
     }
 }

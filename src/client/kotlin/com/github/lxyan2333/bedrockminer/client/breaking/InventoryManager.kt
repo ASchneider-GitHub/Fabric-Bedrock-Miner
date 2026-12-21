@@ -1,235 +1,117 @@
 package com.github.lxyan2333.bedrockminer.client.breaking
 
-import com.github.lxyan2333.bedrockminer.client.compat.MinecraftClientCompat
+import com.github.lxyan2333.bedrockminer.client.config.Configs
 import net.minecraft.client.Minecraft
-//? if >=1.21
+import net.minecraft.client.player.LocalPlayer
 import net.minecraft.core.registries.Registries
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket
 import net.minecraft.tags.FluidTags
 import net.minecraft.world.effect.MobEffectUtil
 import net.minecraft.world.effect.MobEffects
+import net.minecraft.world.entity.ai.attributes.Attributes
 import net.minecraft.world.entity.player.Inventory
+import net.minecraft.world.inventory.ContainerInput
+import net.minecraft.world.inventory.InventoryMenu
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import net.minecraft.world.item.enchantment.EnchantmentHelper
 import net.minecraft.world.item.enchantment.Enchantments
 import net.minecraft.world.level.block.Blocks
-import net.minecraft.world.level.block.state.BlockState
-import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket
-import net.minecraft.world.entity.ai.attributes.Attributes
-import fi.dy.masa.malilib.util.StringUtils
-import com.github.lxyan2333.bedrockminer.client.config.Configs
-//? if >= 1.21.1 {
-import net.minecraft.client.gui.screens.inventory.InventoryScreen
-//?}
+import kotlin.math.pow
 
 object InventoryManager {
-    private const val INSTANT_MINE_THRESHOLD = 45f
+    /** A piston (hardness 1.5) breaks instantly once the destroy speed exceeds 1.5 * 30. */
+    private const val INSTANT_MINE_SPEED = 45f
 
-    //? if >= 1.21.1 {
-    fun switchItemToOffHand(item: Item): Boolean {
-        val client = Minecraft.getInstance()
-        val player = client.player ?: return false
-        val inventoryScreen = InventoryScreen(player)
-        for (i in player.inventoryMenu.slots) {
-            if (i.item.`is`(item)) {
-                MinecraftClientCompat.swapInventorySlot(
-                    inventoryScreen.menu.containerId, i.index, 40, player
-                )
-                return true
-            }
-        }
-        return false
-    }
-    //?}
+    /** Inventory slots 0-8 are the hotbar and 9-35 the main inventory; they map 1:1 to InventoryMenu slots 9-35. */
+    private val MAIN_SLOTS = 0 until Inventory.INVENTORY_SIZE
 
-    suspend fun switchToItem(item: Item): Boolean {
-        val client = Minecraft.getInstance()
-        val player = client.player ?: return false
-        val inventory = player.inventory
+    private val player: LocalPlayer? get() = Minecraft.getInstance().player
 
-        var slot = if (item == Items.DIAMOND_PICKAXE) {
-            if (getBlockBreakingSpeed(
-                    Blocks.PISTON.defaultBlockState(), MinecraftClientCompat.getSelectedItem(inventory)
-                ) > INSTANT_MINE_THRESHOLD
-            ) {
-                return true
-            }
-            getEfficientToolSlot(inventory)
-        } else {
-            if (MinecraftClientCompat.getSelectedItem(inventory).item.equals(item)) return true
-            findSlotWithItem(inventory, item)
-        }
-
-        if (slot == -1) return false
-
-        if (Inventory.isHotbarSlot(slot)) {
-            MinecraftClientCompat.setSelectedSlot(inventory, slot)
-        } else {
-            pickFromInventory(slot)
-        }
-        client.connection?.send(ServerboundSetCarriedItemPacket(MinecraftClientCompat.selectedSlot(inventory)))
-        //? if >= 1.21.1 {
-        if (item == Items.DIAMOND_PICKAXE) {
-            ClientTickScheduler.awaitTicks(Configs.Server.WAIT_SERVER_TICK_PLAYER_ENTITY_TICKS.integerValue)
-        }
-        //?}
+    /** Puts a stack of [item] in the off hand. Returns false if the player has none. */
+    fun moveToOffhand(item: Item): Boolean {
+        val player = player ?: return false
+        if (player.offhandItem.`is`(item)) return true
+        val slot = MAIN_SLOTS.firstOrNull { player.inventory.getItem(it).`is`(item) } ?: return false
+        swap(player, slot, Inventory.SLOT_OFFHAND)
         return true
     }
 
-    private fun pickFromInventory(slot: Int) {
-        val client = Minecraft.getInstance()
-        val player = client.player ?: return
+    /** Selects a tool that can mine pistons instantly (or the fastest one, if the instant-mine check is skipped). */
+    suspend fun selectPistonBreakingTool(): Boolean {
+        val player = player ?: return false
         val inventory = player.inventory
+        if (destroySpeed(player, inventory.selectedItem) > INSTANT_MINE_SPEED) return true
 
-        val switch = inventory.suitableHotbarSlot
-        MinecraftClientCompat.swapInventorySlot(player.containerMenu.containerId, slot, switch, player)
-        MinecraftClientCompat.setSelectedSlot(inventory, switch)
+        val slot = if (Configs.Generic.SKIP_INSTANT_MINE_CHECK.booleanValue) {
+            MAIN_SLOTS.maxByOrNull { destroySpeed(player, inventory.getItem(it)) }
+        } else {
+            MAIN_SLOTS.firstOrNull { destroySpeed(player, inventory.getItem(it)) > INSTANT_MINE_SPEED }
+        } ?: return false
+
+        if (Inventory.isHotbarSlot(slot)) {
+            inventory.selectedSlot = slot
+        } else {
+            val hotbarSlot = inventory.suitableHotbarSlot
+            swap(player, slot, hotbarSlot)
+            inventory.selectedSlot = hotbarSlot
+        }
+        Minecraft.getInstance().connection?.send(ServerboundSetCarriedItemPacket(inventory.selectedSlot))
+        // The server applies the tool's attributes (e.g. Efficiency) on the next player tick.
+        ClientTickScheduler.awaitTicks(Configs.Server.WAIT_PLAYER_TICKS.integerValue)
+        return true
     }
 
-    private fun findSlotWithItem(inventory: Inventory, item: Item): Int {
-        for (i in 0 until inventory.containerSize) {
-            if (MinecraftClientCompat.stackIs(inventory.getItem(i), item)) return i
-        }
-        return -1
-    }
-
-    private fun getEfficientToolSlot(inventory: Inventory): Int {
-        if (Configs.Generic.SKIP_INSTANT_MINE_CHECK.booleanValue) {
-            var bestSlot = -1
-            var bestSpeed = 0f
-            for (i in 0 until inventory.containerSize) {
-                val speed = getBlockBreakingSpeed(Blocks.PISTON.defaultBlockState(), inventory.getItem(i))
-                if (speed > bestSpeed) {
-                    bestSpeed = speed
-                    bestSlot = i
-                }
-            }
-            return bestSlot
-        }
-        for (i in 0 until inventory.containerSize) {
-            if (getBlockBreakingSpeed(
-                    Blocks.PISTON.defaultBlockState(), inventory.getItem(i)
-                ) > INSTANT_MINE_THRESHOLD
-            ) {
-                return i
-            }
-        }
-        return -1
-    }
-
-    fun canInstantlyMinePiston(): Boolean {
-        val player = Minecraft.getInstance().player ?: return false
+    /** Returns a message describing what's missing to start breaking, or `null` if ready. */
+    fun missingRequirement(): String? {
+        val mc = Minecraft.getInstance()
+        val gameMode = mc.gameMode ?: return "Not in game"
+        val player = player ?: return "Not in game"
         val inventory = player.inventory
-        for (i in 0 until inventory.containerSize) {
-            val stack = inventory.getItem(i)
-            if (stack.isEmpty) continue
-            if (getBlockBreakingSpeed(Blocks.PISTON.defaultBlockState(), stack) > INSTANT_MINE_THRESHOLD) {
-                return true
-            }
+        val supportBlock = Configs.Generic.supportBlock
+
+        return when {
+            !gameMode.playerMode.isSurvival -> "Survival mode only!"
+            inventory.countItem(Items.PISTON) < 2 -> "Need at least 2 pistons!"
+            inventory.countItem(Items.REDSTONE_TORCH) < 1 -> "Need a redstone torch!"
+            inventory.countItem(supportBlock.asItem()) < 1 -> "Need ${supportBlock.name.string}!"
+            !Configs.Generic.SKIP_INSTANT_MINE_CHECK.booleanValue &&
+                MAIN_SLOTS.none { destroySpeed(player, inventory.getItem(it)) > INSTANT_MINE_SPEED } ->
+                "Cannot instantly mine pistons! Need an Efficiency V pickaxe and Haste II."
+            else -> null
         }
-        return false
     }
 
-    private fun getBlockBreakingSpeed(block: BlockState, stack: ItemStack): Float {
-        val player = Minecraft.getInstance().player ?: return 0f
+    /** Swaps inventory slot [slot] with hotbar/off-hand slot [target] via a container click. */
+    private fun swap(player: LocalPlayer, slot: Int, target: Int) {
+        val menuSlot = if (Inventory.isHotbarSlot(slot)) InventoryMenu.USE_ROW_SLOT_START + slot else slot
+        Minecraft.getInstance().gameMode
+            ?.handleContainerInput(player.inventoryMenu.containerId, menuSlot, target, ContainerInput.SWAP, player)
+    }
 
-        var speed = stack.getDestroySpeed(block)
-        if (speed > 1.0f) {
-            //? if >=1.21 {
-            val efficiency_level =
-                Minecraft.getInstance().level!!.registryAccess().lookup(Registries.ENCHANTMENT).get().getOrThrow(
-                    Enchantments.EFFICIENCY
-                )
+    /** Mirrors `Player.getDestroySpeed` for pistons, but for any stack rather than only the held one. */
+    private fun destroySpeed(player: LocalPlayer, stack: ItemStack): Float {
+        if (stack.isEmpty) return 0f
+        val piston = Blocks.PISTON.defaultBlockState()
+        var speed = stack.getDestroySpeed(piston)
 
-            val level = EnchantmentHelper.getItemEnchantmentLevel(efficiency_level, stack)
-            //?} else if >=1.20.5 {
-            //val level = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.EFFICIENCY, stack)
-            //?} else
-            //val level = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.BLOCK_EFFICIENCY, stack)
-            if (level > 0 && !stack.isEmpty) {
-                speed += (level * level + 1).toFloat()
-            }
+        if (speed > 1f) {
+            val efficiency = player.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.EFFICIENCY)
+            val level = EnchantmentHelper.getItemEnchantmentLevel(efficiency, stack)
+            if (level > 0) speed += level * level + 1
         }
-
         if (MobEffectUtil.hasDigSpeed(player)) {
-            speed *= 1.0f + (getDigSpeedAmplification() + 1) * 0.2f
+            speed *= 1f + (MobEffectUtil.getDigSpeedAmplification(player) + 1) * 0.2f
         }
-
-        //? if >=1.21.11 {
-        val miningFatigue = MobEffects.MINING_FATIGUE
-        //?} else
-        //val miningFatigue = MobEffects.DIG_SLOWDOWN
-        if (player.hasEffect(miningFatigue)) {
-            val amplifier = player.getEffect(miningFatigue)?.amplifier ?: 0
-            speed *= when (amplifier) {
-                0 -> 0.3f
-                1 -> 0.09f
-                2 -> 0.0027f
-                else -> 8.1E-4f
-            }
+        player.getEffect(MobEffects.MINING_FATIGUE)?.let {
+            speed *= 0.3.pow(it.amplifier + 1).toFloat()
         }
-
-        //? if >=1.21 {
         speed *= player.getAttributeValue(Attributes.BLOCK_BREAK_SPEED).toFloat()
-
         if (player.isEyeInFluid(FluidTags.WATER)) {
             speed *= player.getAttributeValue(Attributes.SUBMERGED_MINING_SPEED).toFloat()
         }
-        //?} else {
-        /*if (player.isEyeInFluid(FluidTags.WATER) && !EnchantmentHelper.hasAquaAffinity(player)) {
-            speed /= 5.0f
-        }
-        *///?}
-
-        if (!MinecraftClientCompat.isOnGround(player)) {
-            speed /= 5.0f
-        }
-
+        if (!player.onGround()) speed /= 5f
         return speed
-    }
-
-    private fun getDigSpeedAmplification(): Int {
-        val player = Minecraft.getInstance().player ?: return 0
-        //? if >=1.21 {
-        return MobEffectUtil.getDigSpeedAmplification(player)
-        //?} else {
-        /*val haste = player.getEffect(MobEffects.DIG_SPEED)?.amplifier?.let(::unsignedByteAmplifier) ?: 0
-        val conduit = player.getEffect(MobEffects.CONDUIT_POWER)?.amplifier?.let(::unsignedByteAmplifier) ?: 0
-        return maxOf(haste, conduit)
-        *///?}
-    }
-
-    private fun unsignedByteAmplifier(amplifier: Int): Int {
-        return if (amplifier < 0) amplifier + 256 else amplifier
-    }
-
-    fun countItem(item: Item): Int {
-        val player = Minecraft.getInstance().player ?: return 0
-        return player.inventory.countItem(item)
-    }
-
-    fun checkRequiredItems(): String? {
-        val client = Minecraft.getInstance()
-        val gameMode = client.gameMode ?: return StringUtils.translate("bedrockminer.message.not_in_game")
-
-        if (!gameMode.playerMode.isSurvival) {
-            return StringUtils.translate("bedrockminer.message.survival_only")
-        }
-        if (countItem(Blocks.PISTON.asItem()) < 2) {
-            return StringUtils.translate("bedrockminer.message.need_pistons")
-        }
-        if (countItem(Blocks.REDSTONE_TORCH.asItem()) < 1) {
-            return StringUtils.translate("bedrockminer.message.need_torches")
-        }
-        val supportBlock = Configs.Generic.supportBlock
-        if (countItem(supportBlock.asItem()) < 1) {
-            val supportBlockName = supportBlock.name.string
-            return StringUtils.translate("bedrockminer.message.need_support", supportBlockName)
-        }
-        if (!Configs.Generic.SKIP_INSTANT_MINE_CHECK.booleanValue && !canInstantlyMinePiston()) {
-            return StringUtils.translate("bedrockminer.message.need_efficiency")
-        }
-        return null
     }
 }

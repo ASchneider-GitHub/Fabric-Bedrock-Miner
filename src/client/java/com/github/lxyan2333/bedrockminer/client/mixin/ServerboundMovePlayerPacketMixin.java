@@ -1,6 +1,7 @@
 package com.github.lxyan2333.bedrockminer.client.mixin;
 
-import com.github.lxyan2333.bedrockminer.client.breaking.approach.VanillaAllDirectionApproach;
+import com.github.lxyan2333.bedrockminer.client.breaking.BlockPlacer;
+import kotlin.Pair;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import org.spongepowered.asm.mixin.Final;
@@ -11,48 +12,22 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+/**
+ * While {@link BlockPlacer#forcedRotation} is set, overrides the rotation of every movement packet the
+ * client sends, so normal movement packets don't undo the look direction needed to place a piston.
+ */
 @Mixin(ServerboundMovePlayerPacket.class)
 public abstract class ServerboundMovePlayerPacketMixin {
+    @Shadow @Final protected boolean hasRot;
+    @Shadow @Final @Mutable protected float yRot;
+    @Shadow @Final @Mutable protected float xRot;
 
-    @Shadow
-    @Final
-    private boolean hasRot;
-
-    @Shadow
-    @Final
-    @Mutable
-    private float yRot;
-
-    @Shadow
-    @Final
-    @Mutable
-    private float xRot;
-
-    //? if >=1.21.11 {
     @Inject(method = "<init>(DDDFFZZZZ)V", at = @At("RETURN"))
-    private void bedrockMiner$modifyRotation(double x, double y, double z, float originalYRot, float originalXRot, boolean onGround, boolean horizontalCollision, boolean hasPos, boolean hasRotArgument, CallbackInfo ci) {
-        bedrockMiner$modifyRotation();
-    }
-    //?} else if >=1.17 {
-    /*@Inject(method = "<init>(DDDFFZZZ)V", at = @At("RETURN"))
-    private void bedrockMiner$modifyRotation(double x, double y, double z, float originalYRot, float originalXRot, boolean onGround, boolean hasPos, boolean hasRotArgument, CallbackInfo ci) {
-        bedrockMiner$modifyRotation();
-    }
-    *///?}
-
-    private void bedrockMiner$modifyRotation() {
-        if (!this.hasRot) {
-            return;
-        }
-
-        Minecraft minecraft = Minecraft.getInstance();
-        if (!minecraft.isSameThread()) {
-            return;
-        }
-
-        if (VanillaAllDirectionApproach.currentYawPitch != null) {
-            this.yRot = VanillaAllDirectionApproach.currentYawPitch.getFirst();
-            this.xRot = VanillaAllDirectionApproach.currentYawPitch.getSecond();
+    private void bedrockMiner$forceRotation(CallbackInfo ci) {
+        Pair<Float, Float> rotation = BlockPlacer.forcedRotation;
+        if (hasRot && rotation != null && Minecraft.getInstance().isSameThread()) {
+            this.yRot = rotation.getFirst();
+            this.xRot = rotation.getSecond();
         }
     }
 }

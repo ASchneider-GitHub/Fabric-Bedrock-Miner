@@ -7,30 +7,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  get-versions:
+  release:
     runs-on: ubuntu-24.04
-    outputs:
-      versions: ${{ steps.parse.outputs.versions }}
-    steps:
-      - name: checkout repository
-        uses: actions/checkout@v6
-      - name: parse versions from versions.json
-        id: parse
-        run: |
-          VERSIONS=$(jq -c '.versions' versions.json)
-          echo "versions=$VERSIONS" >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: get-versions
-    runs-on: ubuntu-24.04
-    env:
-      CI_VERSION: ${{ matrix.version }}
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ${{ fromJson(needs.get-versions.outputs.versions) }}
     steps:
       - name: checkout repository
         uses: actions/checkout@v6
@@ -39,83 +19,26 @@ jobs:
       - name: setup jdk
         uses: actions/setup-java@v5
         with:
-          java-version: '26'
-          distribution: 'oracle'
+          java-version: '25'
+          distribution: 'temurin'
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-      - name: make gradle wrapper executable
-        run: chmod +x ./gradlew
-      - name: Download dependencies (with retry)
-        run: |
-          for i in {1..15}; do
-            echo "Attempt $i to download dependencies..."
-            ./gradlew dependencies --no-daemon && break || sleep 15
-          done
       - name: build
-        run: ./gradlew :${{ matrix.version }}:build
-      - name: prepare release artifact
-        run: |
-          mkdir -p build/release
-          cp versions/${{ matrix.version }}/build/libs/*.jar build/release/
-      - name: upload release files
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-files-${{ matrix.version }}
-          path: build/release/*.jar
+        run: ./gradlew build
 
-  publish:
-    needs: [get-versions, build]
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        project: ${{ fromJson(needs.get-versions.outputs.versions) }}
-    steps:
-      - name: download release files
-        uses: actions/download-artifact@v7
-        with:
-          name: release-files-${{ matrix.project }}
-          path: build/release
-
-      - name: read jar metadata
+      - name: read mod version
         id: jar
-        run: |
-          set -euo pipefail
-          jar=$(find build/release -maxdepth 1 -type f -name '*.jar' ! -name '*-dev.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | sort | head -n 1)
-          test -n "${jar}"
-          version=$(unzip -p "${jar}" fabric.mod.json | jq -r '.version')
-          echo "jar=${jar}" >> "$GITHUB_OUTPUT"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep '^mod_version=' gradle.properties | cut -d= -f2)" >> "$GITHUB_OUTPUT"
 
-      - name: publish ${{ matrix.project }}
+      - name: publish
         uses: Kir-Antipov/mc-publish@v3.3
         with:
           name: Bedrock-Miner ${{ steps.jar.outputs.version }}
           version: ${{ steps.jar.outputs.version }}
-          files: build/release/!(*-@(dev|sources|javadoc)).jar
+          files: build/libs/!(*-@(dev|sources|javadoc)).jar
+          game-versions: '26.3'
           curseforge-id: 523864
           curseforge-token: ${{ secrets.CURSE_API_TOKEN }}
           modrinth-id: BYMHqMXz
           modrinth-token: ${{ secrets.MODRINTH_API_KEY }}
-
-  github-release:
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: download all release files
-        uses: actions/download-artifact@v7
-        with:
-          pattern: release-files-*
-          merge-multiple: true
-          path: build/release
-
-      - name: upload GitHub release assets
-        uses: Kir-Antipov/mc-publish@v3.3
-        with:
-          files: build/release/!(*-@(dev|sources|javadoc)).jar
           github-token: ${{ secrets.GITHUB_TOKEN }}

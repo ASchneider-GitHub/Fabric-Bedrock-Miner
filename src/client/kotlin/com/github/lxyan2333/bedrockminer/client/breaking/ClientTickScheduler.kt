@@ -4,22 +4,21 @@ import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
+/** Lets coroutines wait for client ticks. */
 object ClientTickScheduler {
-    private val continuations = mutableListOf<CancellableContinuation<Unit>>()
+    private val waiting = mutableListOf<CancellableContinuation<Unit>>()
 
     fun onTick() {
-        val pending = continuations.toList()
-        continuations.clear()
-        pending.forEach { it.resume(Unit) }
+        val ready = waiting.toList()
+        waiting.clear()
+        ready.forEach { if (it.isActive) it.resume(Unit) }
 
-        BlockBreaker.removeAllGhostBlock()
+        BlockBreaker.removeGhostBlocks()
     }
 
     suspend fun awaitTicks(count: Int = 1) {
         repeat(count) {
-            suspendCancellableCoroutine<Unit> { cont ->
-                continuations.add(cont)
-            }
+            suspendCancellableCoroutine { waiting.add(it) }
         }
     }
 }

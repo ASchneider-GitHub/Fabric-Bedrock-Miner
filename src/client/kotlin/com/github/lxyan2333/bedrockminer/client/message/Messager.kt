@@ -1,20 +1,18 @@
 package com.github.lxyan2333.bedrockminer.client.message
 
-import com.github.lxyan2333.bedrockminer.client.compat.MinecraftClientCompat
+import com.github.lxyan2333.bedrockminer.BedrockMiner
 import fi.dy.masa.malilib.gui.Message
-import fi.dy.masa.malilib.util.InfoUtils.showGuiOrActionBarMessage
-//? if >= 26.1.2
-import fi.dy.masa.malilib.util.game.wrap.GameWrap.printToChat
+import fi.dy.masa.malilib.util.InfoUtils
+import fi.dy.masa.malilib.util.game.wrap.GameWrap
 
 object Messager {
+    private val formatting = Regex("§.")
+
     fun actionBar(message: String) {
-        showGuiOrActionBarMessage(Message.MessageType.INFO, message)
+        BedrockMiner.logger.info(message.replace(formatting, ""))
+        // MaLiLib treats the message as a format string, so pass the text as an argument to keep '%' literal.
+        InfoUtils.showGuiOrActionBarMessage(Message.MessageType.INFO, "%s", message)
     }
 
-    fun chat(message: String) {
-        //? if >= 26.1.2 {
-        printToChat(message)
-        //?} else
-        //MinecraftClientCompat.addChatMessage(MinecraftClientCompat.literal(message))
-    }
+    fun chat(message: String) = GameWrap.printToChat(message)
 }

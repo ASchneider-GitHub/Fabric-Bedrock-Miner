@@ -1,35 +1,52 @@
-**English** | [中文](https://github.com/LXYan2333/Fabric-Bedrock-Miner/blob/main/README_中文.md)
-
 # Fabric-Bedrock-Miner
-A Fabric client mod to "mine" bedrock!
+A Fabric mod for Minecraft **26.3** that "mines" bedrock (and other unbreakable blocks) using piston retraction.
+
+> **This is a modified version** of [Fabric-Bedrock-Miner](https://github.com/LXYan2333/Fabric-Bedrock-Miner) by LXYan2333, based on commit `a0dcb62`
+> and changed in December 2026. It has bug fixes and updated code, and supports only Minecraft 26.3. It is not an official release, so please don't report its problems to the original author.
+> Like the original, it is licensed under the GPL; see [LICENSE](LICENSE).
 
 # Showcase
-https://www.youtube.com/watch?v=b8Y86yxjr_Y  
-https://www.bilibili.com/video/BV1Fv411P7Vc
+https://www.youtube.com/watch?v=b8Y86yxjr_Y
 
-# Depends on
+# Requirements
 
+Client:
 - Fabric API https://modrinth.com/mod/fabric-api
-- malilib https://modrinth.com/mod/malilib
 - Fabric Language Kotlin https://modrinth.com/mod/fabric-language-kotlin
+- MaLiLib https://modrinth.com/mod/malilib
 - (Optional) Mod Menu https://modrinth.com/mod/modmenu
 
+Server (optional): Fabric API and Fabric Language Kotlin. MaLiLib isn't needed on servers.
+
 # Usage
-Have the following items ready:
-1. Efficiency V diamond (or netherite) pickaxe
-2. Haste II beacon
-3. Pistons
+Have these ready:
+1. An Efficiency V diamond (or netherite) pickaxe
+2. Haste II (beacon)
+3. Pistons (at least 2)
 4. Redstone torches
-5. Slime blocks
+5. Slime blocks (or whatever support block you set in the config)
 
-Open Config menu with default shotcut `LEFT_ALT+B+C` (can be configured)
+Open the config menu with `LEFT_ALT+B+C`, and turn the mod on or off with `LEFT_ALT+B+M`. Both hotkeys can be changed.
 
-Toggle Enable/Disable this mod with default shotcut `LEFT_ALT+B+M` (can be configured)
+While the mod is on, left-click bedrock to break it.
 
-While the mod is enabled, left click bedrock to "mine" it.
+## Server config
+With the mod installed on a server, operators can limit which blocks clients may break:
 
-If my mod saves you tons of time, please considering leave me a star.
+```
+/bedrock-miner blocklist|allowlist add|remove|clear|list [block]
+/bedrock-miner mode BLOCKED|ALLOWED    # what to do with blocks in neither list
+/bedrock-miner show
+/bedrock-miner reload
+```
 
-# Compile
+The settings are saved to `config/bedrock-miner-server.json`. On servers without the mod, clients never break barriers, command blocks, structure blocks, structure voids or jigsaw blocks.
 
-Checkout to the corresponding Minecraft version and compile following the Fabric wiki.
+# Building
+Requires JDK 25 or newer.
+
+```console
+$ ./gradlew build
+```
+
+The JAR is written to `build/libs/`.

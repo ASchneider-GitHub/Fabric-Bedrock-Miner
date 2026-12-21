@@ -1,12 +1,9 @@
 {
 	"required": true,
 	"package": "com.github.lxyan2333.bedrockminer.client.mixin",
-	"plugin": "com.github.lxyan2333.bedrockminer.client.mixin.BedrockMinerMixinPlugin",
-	"compatibilityLevel": "${mixin_java}",
+	"compatibilityLevel": "JAVA_25",
 	"client": [
-		"ServerboundMovePlayerPacketMixin",
-		"legacy.ServerboundMovePlayerPacketPosRotMixin",
-		"legacy.ServerboundMovePlayerPacketRotMixin"
+		"ServerboundMovePlayerPacketMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
